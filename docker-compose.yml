@@ -1,3 +1,6 @@
+# Docker Compose .env dosyasını otomatik okur.
+# ${DEGISKEN} yazınca .env'den alır.
+
 networks:
   backend-network:
     driver: bridge
@@ -5,9 +8,12 @@ networks:
 volumes:
   auth-db-data:
   user-db-data:
-  notification-db-data:
 
 services:
+
+  # ===========================================
+  # VERİTABANLARI
+  # ===========================================
 
   auth-db:
     image: postgres:15
@@ -47,21 +53,76 @@ services:
       timeout: 5s
       retries: 5
 
-  notification-db:
-    image: postgres:15
-    container_name: notification-db
-    environment:
-      POSTGRES_DB: ${NOTIFICATION_DB_NAME}
-      POSTGRES_USER: ${NOTIFICATION_DB_USER}
-      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+  # ===========================================
+  # SERVİSLER
+  # ===========================================
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: auth-service/Dockerfile
+    container_name: auth-service
     ports:
-      - "5434:5432"
-    volumes:
-      - notification-db-data:/var/lib/postgresql/data
+      - "8081:8081"
+    environment:
+      # Spring'e docker profilini kullan de
+      SPRING_PROFILES_ACTIVE: docker
+      # application-docker.yml'deki ${} değişkenlerini doldur
+      AUTH_DB_NAME: ${AUTH_DB_NAME}
+      AUTH_DB_USER: ${AUTH_DB_USER}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      auth-db:
+        condition: service_healthy
     networks:
       - backend-network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${NOTIFICATION_DB_USER}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+
+  user-service:
+    build:
+      context: .
+      dockerfile: user-service/Dockerfile
+    container_name: user-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      USER_DB_NAME: ${USER_DB_NAME}
+      USER_DB_USER: ${USER_DB_USER}
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD}
+    depends_on:
+      user-db:
+        condition: service_healthy
+    networks:
+      - backend-network
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    container_name: notification-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+    networks:
+      - backend-network
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile:  api-gateway/Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      - auth-service
+      - user-service
+      - notification-service
+    networks:
+      - backend-network
