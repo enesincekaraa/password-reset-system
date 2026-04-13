@@ -1,0 +1,96 @@
+# ===========================================
+# AUTH VERİTABANI — PersistentVolumeClaim
+# ===========================================
+# PVC nedir?
+# Docker'da volume kullandık — container silinse
+# bile veri kalsın diye.
+# Kubernetes'te aynı şey PVC ile yapılır.
+# "Bana 1GB disk ver" diyoruz, K8s sağlıyor.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-db-pvc
+  namespace: password-reset-system
+spec:
+  accessModes:
+    - ReadWriteOnce   # tek pod okuyup yazabilir
+  resources:
+    requests:
+      storage: 1Gi    # 1 GB disk iste
+
+---
+# ===========================================
+# AUTH VERİTABANI — Deployment
+# ===========================================
+# Deployment nedir?
+# "Bu container'ı şu ayarlarla çalıştır" diyoruz.
+# Pod çökerse otomatik yeniden başlatır.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-db
+  namespace: password-reset-system
+spec:
+  replicas: 1   # kaç tane pod olsun?
+    # DB için 1 — birden fazla olursa
+  # veri tutarsızlığı olur
+  selector:
+    matchLabels:
+      app: auth-db   # bu deployment hangi pod'ları yönetsin?
+  template:
+    metadata:
+      labels:
+        app: auth-db  # pod'a etiket yapıştır
+    spec:
+      containers:
+        - name: auth-db
+          image: postgres:15
+          ports:
+            - containerPort: 5432
+          env:
+            # Secret'tan değerleri al
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets      # hangi secret?
+                  key: auth-db-name      # hangi key?
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: db-username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: db-password
+          volumeMounts:
+            - name: auth-db-storage
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: auth-db-storage
+          persistentVolumeClaim:
+            claimName: auth-db-pvc   # PVC'yi bağla
+
+---
+# ===========================================
+# AUTH VERİTABANI — Service
+# ===========================================
+# Service nedir?
+# Pod'lara nasıl erişileceğini tanımlar.
+# Pod'ların IP'si her yeniden başlamada değişir.
+# Service sabit bir isim sağlar.
+# auth-service "auth-db:5432" diyerek bulur.
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-db
+  namespace: password-reset-system
+spec:
+  selector:
+    app: auth-db   # hangi pod'lara yönlendir?
+  ports:
+    - port: 5432
+      targetPort: 5432
+  type: ClusterIP  # sadece cluster içinden erişilebilir
+  # dışarıya kapalı
